@@ -7,6 +7,14 @@ from core.errors import DomainError
 
 DECAY_GRID_UNITS = 1.4
 NUGGET = 0.04
+Z_95 = 1.96
+
+
+def interval_bounds(estimate, variance):
+    """95% prediction interval for one unmeasured cell, floored at zero drip."""
+    spread = Z_95 * sqrt(max(0.0, float(variance)))
+    estimate = float(estimate)
+    return max(0.0, estimate - spread), estimate + spread
 
 
 def interpolate(samples, targets):

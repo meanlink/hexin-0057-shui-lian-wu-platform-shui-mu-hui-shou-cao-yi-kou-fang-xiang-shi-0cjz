@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.errors import DomainError
 from domain.field import trial
 from domain.grid import cells, linked_neighbors
+from domain.kriging import interval_bounds
 from domain.surfaces import surface
 
 
@@ -10,6 +11,17 @@ class MoveForm(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     ref: str = Field(pattern=r"^[A-Z][A-Z0-9-]{2,29}$")
     aim_cell: str = Field(pattern=r"^[A-Z][A-Z0-9-]{2,23}$")
+
+
+def isolates_outlet(unmeasured):
+    """True when the strongest cell's 95% lower bound sits above every other
+    unmeasured cell's upper bound."""
+    primary, *rest = unmeasured
+    floor, _ceiling = interval_bounds(primary["predicted_ml"], primary["kriging_variance"])
+    return all(
+        floor > interval_bounds(row["predicted_ml"], row["kriging_variance"])[1]
+        for row in rest
+    )
 
 
 def move(conn, ref, lock=False):
@@ -25,10 +37,16 @@ def place(conn, trial_ref, form, actor):
     report = surface(conn, trial_ref)
     if form.aim_cell != report["primary_outlet"]:
         raise DomainError(409, "Baffle relocation must target the strongest unmeasured outlet cell")
+    if report["surface_seq"] > 1 and not isolates_outlet(report["unmeasured"]):
+        raise DomainError(
+            409,
+            "Resurvey map must show one cell whose lower bound exceeds "
+            "every other unmeasured cell's upper bound",
+        )
     return conn.execute(
-        """INSERT INTO baffle_moves (ref,trial_ref,basin_code,aim_cell,moved_by)
-           VALUES (%s,%s,%s,%s,%s) RETURNING *""",
-        (form.ref, trial_ref, original["basin_code"], form.aim_cell, actor),
+        """INSERT INTO baffle_moves (ref,trial_ref,basin_code,surface_seq,aim_cell,moved_by)
+           VALUES (%s,%s,%s,%s,%s,%s) RETURNING *""",
+        (form.ref, trial_ref, original["basin_code"], report["surface_seq"], form.aim_cell, actor),
     ).fetchone()
 
 

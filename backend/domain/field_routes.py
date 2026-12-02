@@ -4,9 +4,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.access import allow
 from core.db import transaction
+from core.errors import DomainError
 from core.jobs import enqueue
 from domain.field import GridReading, TrialForm, measure, register_trial, samples, trial
 from domain.grid import basin, cells, register_grid
+from domain.supplement import overview, plan_of, reading_of
 from domain.surfaces import surface
 
 router = APIRouter(tags=["Catchment tray and spatial model"])
@@ -41,6 +43,12 @@ def new_trial(code: str, form: TrialForm, _user=Depends(allow("operator"))):
         return register_trial(conn, code, form)
 
 
+@router.get("/trials/{ref}")
+def trial_overview(ref: str, _user=Depends(allow())):
+    with transaction() as conn:
+        return overview(conn, ref)
+
+
 @router.get("/trials/{ref}/samples")
 def original_samples(ref: str, _user=Depends(allow())):
     with transaction() as conn:
@@ -57,6 +65,8 @@ def append_point(ref: str, form: GridReading, _user=Depends(allow("operator"))):
 def queue_surface(ref: str, _user=Depends(allow("operator"))):
     with transaction() as conn:
         trial(conn, ref)
+        if plan_of(conn, ref) is not None and reading_of(conn, ref) is None:
+            raise DomainError(409, "Supplementary measurement is still pending")
         return enqueue(conn, "trace_water_outlet", {"ref": ref})
 
 
